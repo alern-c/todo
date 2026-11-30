@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log"
+	"net/http"
 	"os"
 	"time"
 
+	"todo/internal/handler"
 	"todo/internal/repository"
 )
 
@@ -24,5 +27,20 @@ func main() {
 	}
 	defer db.Close()
 
-	log.Printf("connected: dialect=%s", db.Dialect().Name())
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /todos", handler.New(db).Create)
+
+	srv := &http.Server{
+		Addr:              ":" + cmp.Or(os.Getenv("PORT"), "8080"),
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	log.Printf("listening on %s", srv.Addr)
+	if err := srv.ListenAndServe(); err != nil {
+		log.Fatalf("serve: %v", err)
+	}
 }
