@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -14,8 +16,10 @@ import (
 )
 
 const (
-	maxBodyBytes  = 8 << 10
-	maxTitleRunes = 255
+	maxBodyBytes     = 8 << 10
+	maxTitleRunes    = 255
+	defaultListLimit = 20
+	maxListLimit     = 100
 )
 
 type Todos struct {
@@ -67,6 +71,48 @@ func (h *Todos) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, todo)
+}
+
+type listTodosResponse struct {
+	Todos      []model.Todo `json:"todos"`
+	NextCursor *int64       `json:"next_cursor"`
+}
+
+func (h *Todos) List(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody("query string is malformed"))
+		return
+	}
+
+	limit := int64(defaultListLimit)
+	if query.Has("limit") {
+		parsed, err := strconv.ParseInt(query.Get("limit"), 10, 64)
+		if err != nil || parsed < 1 || parsed > maxListLimit {
+			writeJSON(w, http.StatusBadRequest, errorBody("limit must be an integer between 1 and 100"))
+			return
+		}
+		limit = parsed
+	}
+
+	var cursor int64
+	if query.Has("cursor") {
+		parsed, err := strconv.ParseInt(query.Get("cursor"), 10, 64)
+		if err != nil || parsed < 1 {
+			writeJSON(w, http.StatusBadRequest, errorBody("cursor must be a positive integer"))
+			return
+		}
+		cursor = parsed
+	}
+
+	todos, next, err := repository.ListTodos(r.Context(), h.db, cursor, int(limit))
+	if err != nil {
+		log.Printf("list todos: %v", err)
+		writeJSON(w, http.StatusInternalServerError, errorBody("failed to list todos"))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, listTodosResponse{Todos: todos, NextCursor: next})
 }
 
 func errorBody(message string) map[string]string {

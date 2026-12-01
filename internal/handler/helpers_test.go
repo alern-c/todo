@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -108,7 +109,9 @@ func openTestDB(t *testing.T) *bun.DB {
 
 func newMux(db bun.IDB) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /todos", handler.New(db).Create)
+	todos := handler.New(db)
+	mux.HandleFunc("POST /todos", todos.Create)
+	mux.HandleFunc("GET /todos", todos.List)
 
 	return mux
 }
@@ -181,6 +184,67 @@ func decodeTodo(t *testing.T, rec *httptest.ResponseRecorder) todoResponse {
 	}
 
 	return got
+}
+
+type listResponse struct {
+	Todos      []todoResponse `json:"todos"`
+	NextCursor *int64         `json:"next_cursor"`
+}
+
+func decodeList(t *testing.T, rec *httptest.ResponseRecorder) listResponse {
+	t.Helper()
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("Unmarshal(%q) error = %v", rec.Body.String(), err)
+	}
+	for _, key := range []string{"todos", "next_cursor"} {
+		if _, ok := raw[key]; !ok {
+			t.Fatalf("body = %q, want a %q field", rec.Body.String(), key)
+		}
+	}
+	if string(raw["todos"]) == "null" {
+		t.Fatalf("body = %q, want \"todos\" to be an array, not null", rec.Body.String())
+	}
+
+	var got listResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("Unmarshal(%q) error = %v", rec.Body.String(), err)
+	}
+
+	return got
+}
+
+func listIDs(list listResponse) []int64 {
+	ids := make([]int64, 0, len(list.Todos))
+	for _, todo := range list.Todos {
+		ids = append(ids, todo.ID)
+	}
+
+	return ids
+}
+
+func clearTodos(t *testing.T, db bun.IDB) {
+	t.Helper()
+
+	if _, err := db.NewRaw("DELETE FROM todos").Exec(t.Context()); err != nil {
+		t.Fatalf("clearing todos error = %v", err)
+	}
+}
+
+func seedTodos(t *testing.T, db bun.IDB, n int) []int64 {
+	t.Helper()
+
+	var ids []int64
+	if err := db.NewRaw(
+		"INSERT INTO todos (title) SELECT ? || g FROM generate_series(1, ?) AS g RETURNING id", evidenceTitlePrefix+"seed-", n,
+	).Scan(t.Context(), &ids); err != nil {
+		t.Fatalf("seeding %d rows error = %v", n, err)
+	}
+	slices.Sort(ids)
+	slices.Reverse(ids)
+
+	return ids
 }
 
 func decodeError(t *testing.T, rec *httptest.ResponseRecorder) string {
@@ -256,6 +320,7 @@ func todoTitles(t *testing.T, db bun.IDB) []string {
 
 type queryRecord struct {
 	template string
+	query    string
 	args     []any
 }
 
@@ -268,7 +333,7 @@ func (h *recordingHook) BeforeQuery(ctx context.Context, ev *bun.QueryEvent) con
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	h.items = append(h.items, queryRecord{template: ev.QueryTemplate, args: ev.QueryArgs})
+	h.items = append(h.items, queryRecord{template: ev.QueryTemplate, query: ev.Query, args: ev.QueryArgs})
 
 	return ctx
 }
