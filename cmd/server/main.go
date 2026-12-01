@@ -28,7 +28,9 @@ func main() {
 	defer db.Close()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /todos", handler.New(db).Create)
+	todos := handler.New(db)
+	mux.HandleFunc("POST /todos", todos.Create)
+	mux.HandleFunc("GET /todos", todos.List)
 
 	srv := &http.Server{
 		Addr:              ":" + cmp.Or(os.Getenv("PORT"), "8080"),
