@@ -64,6 +64,8 @@ func TestCreateTodoRejectsInvalidInputBeforeItReachesTheDatabase(t *testing.T) {
 		`{"title":42}`,
 		`{"title":"a","completed":true}`,
 		`{"title":"a","id":99}`,
+		`{"title":"abc\u0000"}`,
+		`{"title":"\u0000"}`,
 		`not json`,
 	}
 	before := countTodos(t, f.tx)

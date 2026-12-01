@@ -44,6 +44,10 @@ func (h *Todos) Create(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorBody("title is required"))
 		return
 	}
+	if strings.ContainsRune(*req.Title, 0) {
+		writeJSON(w, http.StatusBadRequest, errorBody("title must not contain a NUL character"))
+		return
+	}
 
 	title := strings.TrimSpace(*req.Title)
 	if title == "" {

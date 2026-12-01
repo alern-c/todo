@@ -38,6 +38,38 @@ func TestCreateTodoReturnsTheTrimmedTodo(t *testing.T) {
 	}
 }
 
+func TestCreateTodoRejectsNulInTitle(t *testing.T) {
+	f := newCommittedFixture(t)
+
+	for _, tc := range []struct {
+		name  string
+		title string
+	}{
+		{name: "trailing", title: evidenceTitlePrefix + "nul\x00"},
+		{name: "leading", title: "\x00" + evidenceTitlePrefix + "nul"},
+		{name: "middle", title: evidenceTitlePrefix + "a\x00b"},
+		{name: "only", title: "\x00"},
+		{name: "surrounded by spaces", title: "  " + evidenceTitlePrefix + "nul\x00  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := countTodos(t, f.db)
+
+			rec := do(t, f.mux, http.MethodPost, "/todos", mustJSON(t, map[string]string{"title": tc.title}))
+
+			after := countTodos(t, f.db)
+			t.Logf("status=%d body=%q rows_before=%d rows_after=%d", rec.Code, strings.TrimSpace(rec.Body.String()), before, after)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			decodeError(t, rec)
+			if after != before {
+				t.Errorf("rows after the rejection = %d, want %d", after, before)
+			}
+		})
+	}
+}
+
 func TestCreateTodoAcceptsTheTitleBoundaries(t *testing.T) {
 	mux := newTestServer(t)
 
