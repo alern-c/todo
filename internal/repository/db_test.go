@@ -66,6 +66,26 @@ func TestOpenStopsWhenServerNeverReplies(t *testing.T) {
 	}
 }
 
+func TestOpenBoundsStatementDuration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	db, err := repository.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer db.Close()
+
+	var got string
+	if err := db.QueryRowContext(ctx, "SHOW statement_timeout").Scan(&got); err != nil {
+		t.Fatalf("SHOW statement_timeout error = %v", err)
+	}
+
+	if got != "5s" {
+		t.Errorf("statement_timeout = %q, want %q", got, "5s")
+	}
+}
+
 func TestOpenFailsWhenServerIsUnreachable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
