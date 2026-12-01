@@ -1,6 +1,7 @@
 package repository_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +174,129 @@ func TestCreateTodoCompletedMatchesTheColumnDefault(t *testing.T) {
 		if got := completedOf(title); got {
 			t.Errorf("completed of %q = true, want false", title)
 		}
+	}
+}
+
+func seedTodos(t *testing.T, db bun.IDB, titles ...string) []model.Todo {
+	t.Helper()
+
+	todos := make([]model.Todo, 0, len(titles))
+	for _, title := range titles {
+		todo := model.Todo{Title: title}
+		if err := repository.CreateTodo(t.Context(), db, &todo); err != nil {
+			t.Fatalf("CreateTodo(%q) error = %v", title, err)
+		}
+		todos = append(todos, todo)
+	}
+
+	return todos
+}
+
+func idsOf(todos []model.Todo) []int64 {
+	ids := make([]int64, 0, len(todos))
+	for _, todo := range todos {
+		ids = append(ids, todo.ID)
+	}
+
+	return ids
+}
+
+func countBelow(t *testing.T, db bun.IDB, id int64) int {
+	t.Helper()
+
+	var got int
+	if err := db.NewRaw("SELECT count(*) FROM todos WHERE id < ?", id).Scan(t.Context(), &got); err != nil {
+		t.Fatalf("count below %d error = %v", id, err)
+	}
+
+	return got
+}
+
+func TestListTodosPagesByIDDescending(t *testing.T) {
+	tx := openTestTx(t, openTestDB(t))
+	ctx := t.Context()
+	seeded := seedTodos(t, tx, "a", "b", "c", "d", "e")
+
+	first, next, err := repository.ListTodos(ctx, tx, seeded[4].ID+1, 2)
+	if err != nil {
+		t.Fatalf("ListTodos() error = %v", err)
+	}
+	if got, want := idsOf(first), []int64{seeded[4].ID, seeded[3].ID}; !slices.Equal(got, want) {
+		t.Fatalf("first page ids = %v, want %v", got, want)
+	}
+	if first[0] != seeded[4] {
+		t.Errorf("first row = %+v, want %+v", first[0], seeded[4])
+	}
+	if next == nil || *next != seeded[3].ID {
+		t.Fatalf("next cursor = %v, want %d", next, seeded[3].ID)
+	}
+
+	second, next, err := repository.ListTodos(ctx, tx, *next, 2)
+	if err != nil {
+		t.Fatalf("ListTodos() error = %v", err)
+	}
+	if got, want := idsOf(second), []int64{seeded[2].ID, seeded[1].ID}; !slices.Equal(got, want) {
+		t.Fatalf("second page ids = %v, want %v", got, want)
+	}
+	if next == nil || *next != seeded[1].ID {
+		t.Fatalf("next cursor = %v, want %d", next, seeded[1].ID)
+	}
+}
+
+func TestListTodosWithoutCursorStartsFromTheNewest(t *testing.T) {
+	tx := openTestTx(t, openTestDB(t))
+	seeded := seedTodos(t, tx, "old", "new")
+
+	got, _, err := repository.ListTodos(t.Context(), tx, 0, 2)
+	if err != nil {
+		t.Fatalf("ListTodos() error = %v", err)
+	}
+	if ids, want := idsOf(got), []int64{seeded[1].ID, seeded[0].ID}; !slices.Equal(ids, want) {
+		t.Errorf("ids = %v, want %v", ids, want)
+	}
+}
+
+func TestListTodosReportsNoNextPageWhenTheRestFitsTheLimit(t *testing.T) {
+	tx := openTestTx(t, openTestDB(t))
+	ctx := t.Context()
+	seeded := seedTodos(t, tx, "a", "b", "c")
+	cursor := seeded[2].ID
+	rest := countBelow(t, tx, cursor)
+
+	exact, next, err := repository.ListTodos(ctx, tx, cursor, rest)
+	if err != nil {
+		t.Fatalf("ListTodos() error = %v", err)
+	}
+	if len(exact) != rest {
+		t.Errorf("rows = %d, want %d", len(exact), rest)
+	}
+	if next != nil {
+		t.Errorf("next cursor = %d, want nil when exactly the limit remains", *next)
+	}
+
+	short, next, err := repository.ListTodos(ctx, tx, cursor, rest-1)
+	if err != nil {
+		t.Fatalf("ListTodos() error = %v", err)
+	}
+	if len(short) != rest-1 {
+		t.Errorf("rows = %d, want %d", len(short), rest-1)
+	}
+	if next == nil || *next != short[len(short)-1].ID {
+		t.Errorf("next cursor = %v, want the last returned id %d", next, short[len(short)-1].ID)
+	}
+}
+
+func TestListTodosReturnsAnEmptyNonNilSliceBeforeTheFirstRow(t *testing.T) {
+	tx := openTestTx(t, openTestDB(t))
+
+	got, next, err := repository.ListTodos(t.Context(), tx, 1, 20)
+	if err != nil {
+		t.Fatalf("ListTodos() error = %v", err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Errorf("todos = %#v, want an empty non-nil slice", got)
+	}
+	if next != nil {
+		t.Errorf("next cursor = %d, want nil", *next)
 	}
 }
