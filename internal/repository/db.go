@@ -23,10 +23,11 @@ func Open(ctx context.Context, dsn string) (*bun.DB, error) {
 }
 
 func newConnector(dsn string) *pgdriver.Connector {
-	return pgdriver.NewConnector(
-		pgdriver.WithDSN(dsn),
-		pgdriver.WithConnParams(map[string]any{
-			"statement_timeout": strconv.FormatInt(statementTimeout.Milliseconds(), 10),
-		}),
-	)
+	conf := pgdriver.NewConnector(pgdriver.WithDSN(dsn)).Config()
+	if conf.ConnParams == nil {
+		conf.ConnParams = make(map[string]any, 1)
+	}
+	conf.ConnParams["statement_timeout"] = strconv.FormatInt(statementTimeout.Milliseconds(), 10)
+
+	return pgdriver.NewConnector(pgdriver.WithConfig(conf))
 }
