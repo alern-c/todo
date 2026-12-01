@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +20,11 @@ import (
 	"todo/internal/repository"
 )
 
-const evidenceTitlePrefix = "evidence-"
+const (
+	evidenceTitlePrefix = "evidence-"
+	testSchema          = "handler_test"
+	testDSN             = "postgres://todo:todo@localhost:55432/todo?sslmode=disable"
+)
 
 type fixture struct {
 	mux  http.Handler
@@ -27,11 +33,71 @@ type fixture struct {
 	hook *recordingHook
 }
 
+func TestMain(m *testing.M) {
+	os.Exit(runWithTestSchema(m))
+}
+
+func runWithTestSchema(m *testing.M) int {
+	ctx := context.Background()
+
+	setup, err := repository.Open(ctx, baseDSN())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "open database: %v\n", err)
+		return 1
+	}
+	defer setup.Close()
+
+	ddl, err := os.ReadFile(filepath.Join("..", "..", "migrations", "001_create_todos.sql"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read migration: %v\n", err)
+		return 1
+	}
+
+	if _, err := setup.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+testSchema+" CASCADE"); err != nil {
+		fmt.Fprintf(os.Stderr, "drop schema: %v\n", err)
+		return 1
+	}
+	if _, err := setup.ExecContext(ctx, "CREATE SCHEMA "+testSchema); err != nil {
+		fmt.Fprintf(os.Stderr, "create schema: %v\n", err)
+		return 1
+	}
+
+	conn, err := setup.Conn(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "take connection: %v\n", err)
+		return 1
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "SET search_path TO "+testSchema); err != nil {
+		fmt.Fprintf(os.Stderr, "set search_path: %v\n", err)
+		return 1
+	}
+	if _, err := conn.ExecContext(ctx, string(ddl)); err != nil {
+		fmt.Fprintf(os.Stderr, "run migration: %v\n", err)
+		return 1
+	}
+
+	return m.Run()
+}
+
+func baseDSN() string {
+	return cmp.Or(os.Getenv("DATABASE_URL"), testDSN)
+}
+
+func testSchemaDSN() string {
+	separator := "?"
+	if strings.Contains(baseDSN(), "?") {
+		separator = "&"
+	}
+
+	return baseDSN() + separator + "search_path=" + testSchema
+}
+
 func openTestDB(t *testing.T) *bun.DB {
 	t.Helper()
 
-	dsn := cmp.Or(os.Getenv("DATABASE_URL"), "postgres://todo:todo@localhost:55432/todo?sslmode=disable")
-	db, err := repository.Open(t.Context(), dsn)
+	db, err := repository.Open(t.Context(), testSchemaDSN())
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -175,6 +241,17 @@ func waitForNoInsertOnTodos(t *testing.T, db *bun.DB) {
 	}
 
 	t.Fatal("an INSERT into todos was still running, want it to have finished or been cancelled")
+}
+
+func todoTitles(t *testing.T, db bun.IDB) []string {
+	t.Helper()
+
+	var got []string
+	if err := db.NewRaw("SELECT title FROM todos ORDER BY id").Scan(t.Context(), &got); err != nil {
+		t.Fatalf("titles of todos error = %v", err)
+	}
+
+	return got
 }
 
 type queryRecord struct {

@@ -20,7 +20,7 @@ func TestCreateTodoLeavesNoRowWhenTheWriteFails(t *testing.T) {
 	waitForNoInsertOnTodos(t, f.db)
 	after := countTodos(t, f.db)
 
-	t.Logf("status=%d body=%q rows_before=%d rows_after_release=%d", rec.Code, rec.Body.String(), before, after)
+	t.Logf("status=%d body=%q rows_before=%d rows_after_release=%d rows=%v", rec.Code, rec.Body.String(), before, after, todoTitles(t, f.db))
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
